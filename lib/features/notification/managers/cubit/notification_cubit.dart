@@ -1,5 +1,6 @@
 // lib/features/notifications/cubit/notifications_cubit.dart
 import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:i_thera_dashboard/features/notification/data/models/notification_model.dart';
 import 'package:i_thera_dashboard/features/notification/data/repositery/notification_repo.dart';
 import 'package:i_thera_dashboard/features/notification/data/data_sources/push_notification_service.dart';
 import 'package:i_thera_dashboard/features/notification/managers/cubit/notification_state.dart';
@@ -8,7 +9,10 @@ class NotificationsCubit extends Cubit<NotificationsState> {
   final NotificationsRepository notificationsRepository;
   final PushNotificationService pushNotificationService;
 
-  int unseenCount = 0;
+  List<NotificationModel> _notifications = [];
+
+  int get unseenCount =>
+      _notifications.where((n) => n.isWatched == false).length;
 
   NotificationsCubit({
     required this.notificationsRepository,
@@ -25,22 +29,15 @@ class NotificationsCubit extends Cubit<NotificationsState> {
         if (!isClosed) emit(NotificationsError(failure.message));
       },
       (notifications) {
-        if (!isClosed) emit(NotificationsLoaded(notifications: notifications));
+        _setNotifications(notifications);
       },
     );
   }
 
-  Future<void> getUnseenCount() async {
-    final result = await notificationsRepository.getUnseenCount();
-    result.fold(
-      (failure) {},
-      (count) {
-        unseenCount = count;
-        if (!isClosed) {
-          emit(NotificationsUnseenCountLoaded(count));
-        }
-      },
-    );
+  /// Reloads the notifications without showing a loader, to update the badge.
+  Future<void> refreshNotifications() async {
+    final result = await notificationsRepository.getNotifications();
+    result.fold((failure) {}, _setNotifications);
   }
 
   Future<void> markNotificationAsWatched(int notificationId) async {
@@ -50,15 +47,16 @@ class NotificationsCubit extends Cubit<NotificationsState> {
 
     result.fold(
       (failure) {},
-      (_) {
-        if (unseenCount > 0) {
-          unseenCount--;
-        }
-        if (!isClosed) {
-          emit(NotificationMarkedAsWatched(notificationId));
-        }
-      },
+      (_) => _setNotifications([
+        for (final n in _notifications)
+          n.id == notificationId ? n.copyWith(isWatched: true) : n,
+      ]),
     );
+  }
+
+  void _setNotifications(List<NotificationModel> notifications) {
+    _notifications = notifications;
+    if (!isClosed) emit(NotificationsLoaded(notifications: notifications));
   }
 
   Future<void> sendValidationNotification(

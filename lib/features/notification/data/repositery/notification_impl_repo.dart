@@ -144,21 +144,4 @@ class NotificationsRepositoryImpl implements NotificationsRepository {
       return Left(ServerFailure(e.toString()));
     }
   }
-
-  @override
-  Future<Either<Failure, int>> getUnseenCount() async {
-    try {
-      final count = await remoteDataSource.getUnseenCount();
-      return Right(count);
-    } catch (e) {
-      if (e is ServerException) {
-        return Left(
-          ServerFailure(e.errModel?.errorMessage ?? 'Unknown Server Error'),
-        );
-      } else if (e is DioException) {
-        return Left(ServerFailure(e.message ?? 'Server Error'));
-      }
-      return Left(ServerFailure(e.toString()));
-    }
-  }
 }

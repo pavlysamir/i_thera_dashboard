@@ -19,7 +19,7 @@ class _NotificationBadgeIconState extends State<NotificationBadgeIcon> {
   void initState() {
     super.initState();
     _cubit = sl<NotificationsCubit>();
-    _cubit.getUnseenCount();
+    _cubit.refreshNotifications();
   }
 
   @override
@@ -40,7 +40,7 @@ class _NotificationBadgeIconState extends State<NotificationBadgeIcon> {
     );
 
     if (mounted) {
-      _cubit.getUnseenCount();
+      _cubit.refreshNotifications();
     }
   }
 

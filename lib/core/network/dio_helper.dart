@@ -6,7 +6,7 @@ import 'base_urls.dart';
 class DioHelper {
   static late Dio dio;
 
-  static init() {
+  static init({void Function()? onUnauthorized}) {
     dio = Dio(
       BaseOptions(
         baseUrl: BaseUrls.baseUrl,
@@ -16,7 +16,7 @@ class DioHelper {
       ),
     );
 
-    dio.interceptors.add(ApiInterceptor());
+    dio.interceptors.add(ApiInterceptor(onUnauthorized: onUnauthorized));
     dio.interceptors.add(
       LogInterceptor(
         request: true,
@@ -68,5 +68,16 @@ class DioHelper {
       if (token != null) 'Authorization': 'Bearer $token',
     };
     return dio.put(url, queryParameters: query, data: data);
+  }
+
+  static Future<Response> deleteData({
+    required String url,
+    Map<String, dynamic>? query,
+  }) async {
+    dio.options.headers = {
+      'Content-Type': 'application/json',
+      'accept': 'text/plain',
+    };
+    return dio.delete(url, queryParameters: query);
   }
 }

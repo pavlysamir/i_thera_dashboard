@@ -46,9 +46,11 @@ class _RegionsBody extends StatefulWidget {
 
 class _RegionsBodyState extends State<_RegionsBody> {
   final TextEditingController _priceController = TextEditingController();
-  RegionModel? _selectedRegion;
-  bool _isEditing = false;
-  int? _editingRegionId;
+  int? _selectedRegionId;
+  RegionPriceModel? _editingPrice;
+  bool _isSubmitting = false;
+
+  bool get _isEditing => _editingPrice != null;
 
   @override
   void dispose() {
@@ -59,49 +61,128 @@ class _RegionsBodyState extends State<_RegionsBody> {
   void _resetForm() {
     setState(() {
       _priceController.clear();
-      _selectedRegion = null;
-      _isEditing = false;
-      _editingRegionId = null;
+      _selectedRegionId = null;
+      _editingPrice = null;
     });
   }
 
-  void _onEdit(RegionPriceModel priceData, List<RegionModel> regions) {
+  void _onEdit(RegionPriceModel priceData) {
     setState(() {
-      _isEditing = true;
-      _editingRegionId = priceData.regionId;
+      _editingPrice = priceData;
+      _selectedRegionId = priceData.regionId;
       _priceController.text = priceData.price.toString();
-      // Find region object by ID to pre-select dropdown
-      try {
-        _selectedRegion = regions.firstWhere((r) => r.id == priceData.regionId);
-      } catch (e) {
-        // If not found (shouldn't happen if consistency exists), just clear or keep null
-        _selectedRegion = null;
-      }
     });
+  }
+
+  Future<void> _onSubmit(int? regionId) async {
+    final price = num.tryParse(_priceController.text);
+    if (regionId == null || price == null) return;
+
+    final cubit = context.read<RegionsCubit>();
+    final editing = _editingPrice;
+    final saved = await _submit(
+      () => editing != null
+          ? cubit.updatePrice(editing, price)
+          : cubit.addPrice(regionId, price),
+    );
+    // Keep the input after a failure so it can be corrected and retried.
+    if (saved && mounted) _resetForm();
+  }
+
+  Future<void> _onDelete(RegionPriceModel priceData) async {
+    final cubit = context.read<RegionsCubit>();
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => Directionality(
+        textDirection: TextDirection.rtl,
+        child: AlertDialog(
+          title: const Text('حذف السعر', style: TextStyle(fontFamily: 'Cairo')),
+          content: Text(
+            'هل تريد حذف سعر ${priceData.regionName ?? 'هذه المنطقة'} (${priceData.price} جنيه)؟',
+            style: const TextStyle(fontFamily: 'Cairo'),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: const Text('إلغاء', style: TextStyle(fontFamily: 'Cairo')),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: const Text(
+                'حذف',
+                style: TextStyle(fontFamily: 'Cairo', color: Colors.red),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
+    final deleted = await _submit(() => cubit.deletePrice(priceData.id));
+    if (deleted && mounted && _editingPrice?.id == priceData.id) _resetForm();
+  }
+
+  Future<bool> _submit(Future<bool> Function() action) async {
+    setState(() => _isSubmitting = true);
+    final succeeded = await action();
+    if (mounted) setState(() => _isSubmitting = false);
+    return succeeded;
   }
 
   @override
   Widget build(BuildContext context) {
     return BlocConsumer<RegionsCubit, RegionsState>(
       listener: (context, state) {
-        if (state is RegionsError) {
+        if (state is RegionsActionError) {
           ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text(state.message)),
+            SnackBar(
+              content: Text(
+                state.message,
+                style: const TextStyle(fontFamily: 'Cairo'),
+              ),
+              backgroundColor: Colors.red,
+            ),
           );
-        } else if (state is RegionsLoaded) {
-          // If interaction finished successfully (re-loaded), maybe clear form?
-          // We don't have a distinct "Success" state that persists, but re-loading effectively means success.
-          // However, we might want to keep the form if user wants to add multiple? 
-          // Usually clears on success.
-          // But here, state is just loaded.
-          // Let's rely on manual clear or clear if we detect data change?
-          // Simplest: The "Add" button action resets the form.
         }
       },
+      buildWhen: (_, state) => state is! RegionsActionError,
       builder: (context, state) {
         if (state is RegionsLoading) {
           return const Center(child: CircularProgressIndicator());
+        } else if (state is RegionsError) {
+          return Center(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  state.message,
+                  style: const TextStyle(fontFamily: 'Cairo', color: Colors.red),
+                  textAlign: TextAlign.center,
+                ),
+                const SizedBox(height: 16),
+                ElevatedButton(
+                  onPressed: () => context.read<RegionsCubit>().loadData(),
+                  child: const Text(
+                    'إعادة المحاولة',
+                    style: TextStyle(fontFamily: 'Cairo'),
+                  ),
+                ),
+              ],
+            ),
+          );
         } else if (state is RegionsLoaded) {
+          // The region is fixed while editing; adding only offers regions
+          // that don't have a price yet.
+          final selectableRegions = _isEditing
+              ? state.regions
+              : state.regionsWithoutPrice;
+          // A region leaves the list once it has a price, and DropdownButton
+          // asserts that its value is one of the items.
+          final selectedRegionId =
+              selectableRegions.any((r) => r.id == _selectedRegionId)
+              ? _selectedRegionId
+              : null;
           return Padding(
             padding: const EdgeInsets.all(24.0),
             child: Column(
@@ -121,7 +202,7 @@ class _RegionsBodyState extends State<_RegionsBody> {
                             borderRadius: BorderRadius.circular(4),
                           ),
                           child: DropdownButtonHideUnderline(
-                            child: DropdownButton<RegionModel>(
+                            child: DropdownButton<int>(
                               hint: const Text(
                                 'المنطقة',
                                 style: TextStyle(
@@ -129,11 +210,11 @@ class _RegionsBodyState extends State<_RegionsBody> {
                                   color: Colors.grey,
                                 ),
                               ),
-                              value: _selectedRegion,
+                              value: selectedRegionId,
                               isExpanded: true,
-                              items: state.regions.map((RegionModel region) {
-                                return DropdownMenuItem<RegionModel>(
-                                  value: region,
+                              items: selectableRegions.map((RegionModel region) {
+                                return DropdownMenuItem<int>(
+                                  value: region.id,
                                   child: Text(
                                     region.nameAr,
                                     style: const TextStyle(fontFamily: 'Cairo'),
@@ -142,9 +223,9 @@ class _RegionsBodyState extends State<_RegionsBody> {
                               }).toList(),
                               onChanged: _isEditing
                                   ? null // Disable changing region in edit mode? Usually prices are per region. If editing price for X, X should be fixed.
-                                  : (RegionModel? value) {
+                                  : (int? value) {
                                       setState(() {
-                                        _selectedRegion = value;
+                                        _selectedRegionId = value;
                                       });
                                     },
                             ),
@@ -189,26 +270,11 @@ class _RegionsBodyState extends State<_RegionsBody> {
                   child: SizedBox(
                     width: 200, // Fixed width or expanded? Image looks fixed width.
                     child: ElevatedButton(
-                      onPressed: () {
-                        if (_selectedRegion == null ||
-                            _priceController.text.isEmpty) {
-                          return;
-                        }
-                        final price = num.tryParse(_priceController.text);
-                        if (price == null) return;
-
-                        if (_isEditing && _editingRegionId != null) {
-                          context
-                              .read<RegionsCubit>()
-                              .updatePrice(_editingRegionId!, price)
-                              .then((_) => _resetForm());
-                        } else {
-                          context
-                              .read<RegionsCubit>()
-                              .addPrice(_selectedRegion!.id, price)
-                              .then((_) => _resetForm()); // Reset after add
-                        }
-                      },
+                      onPressed: _isSubmitting
+                          ? null
+                          : () => _onSubmit(
+                              _editingPrice?.regionId ?? selectedRegionId,
+                            ),
                       style: ElevatedButton.styleFrom(
                         backgroundColor: const Color(0xFF007BFF), // Blue
                         padding: const EdgeInsets.symmetric(vertical: 12),
@@ -247,6 +313,7 @@ class _RegionsBodyState extends State<_RegionsBody> {
                                 Expanded(child: Text('المنطقة', textAlign: TextAlign.right, style: TextStyle(color: Color(0xFF5D7285), fontFamily: 'Cairo', fontWeight: FontWeight.bold))),
                                 Expanded(child: Text('السعر', textAlign: TextAlign.right, style: TextStyle(color: Color(0xFF5D7285), fontFamily: 'Cairo', fontWeight: FontWeight.bold))),
                                 SizedBox(width: 60, child: Text('التعديل', textAlign: TextAlign.center, style: TextStyle(color: Color(0xFF5D7285), fontFamily: 'Cairo', fontWeight: FontWeight.bold))),
+                                SizedBox(width: 60, child: Text('الحذف', textAlign: TextAlign.center, style: TextStyle(color: Color(0xFF5D7285), fontFamily: 'Cairo', fontWeight: FontWeight.bold))),
                               ],
                             ),
                           ),
@@ -265,14 +332,22 @@ class _RegionsBodyState extends State<_RegionsBody> {
                                   SizedBox(
                                     width: 60,
                                     child: InkWell(
-                                      onTap: () => _onEdit(priceItem, state.regions),
+                                      onTap: _isSubmitting ? null : () => _onEdit(priceItem),
                                       child: const Text('تعديل', textAlign: TextAlign.center, style: TextStyle(color: Colors.blue, fontFamily: 'Cairo', decoration: TextDecoration.underline)),
+                                    ),
+                                  ),
+                                  SizedBox(
+                                    width: 60,
+                                    child: IconButton(
+                                      tooltip: 'حذف',
+                                      icon: const Icon(Icons.delete_outline, color: Colors.red),
+                                      onPressed: _isSubmitting ? null : () => _onDelete(priceItem),
                                     ),
                                   ),
                                 ],
                               ),
                             );
-                          }).toList(),
+                          }),
                         ],
                       ),
                     ),

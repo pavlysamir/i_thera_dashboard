@@ -1,4 +1,7 @@
+import 'dart:async';
+
 import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:i_thera_dashboard/core/errors/failures.dart';
 import 'package:i_thera_dashboard/features/regions/data/models/region_model.dart';
 import 'package:i_thera_dashboard/features/regions/data/models/region_price_model.dart';
 import 'package:i_thera_dashboard/features/regions/data/repo/regions_repo.dart';
@@ -15,26 +18,25 @@ class RegionsLoaded extends RegionsState {
   final List<RegionPriceModel> prices;
 
   RegionsLoaded({required this.regions, required this.prices});
-  
-  RegionsLoaded copyWith({
-     List<RegionModel>? regions,
-     List<RegionPriceModel>? prices,
-  }) {
-    return RegionsLoaded(
-      regions: regions ?? this.regions,
-      prices: prices ?? this.prices,
-    );
+
+  /// Regions that don't have a price yet.
+  List<RegionModel> get regionsWithoutPrice {
+    final pricedIds = prices.map((p) => p.regionId).toSet();
+    return regions.where((r) => !pricedIds.contains(r.id)).toList();
   }
 }
 
+/// The page could not be loaded at all.
 class RegionsError extends RegionsState {
   final String message;
   RegionsError(this.message);
 }
 
-class RegionsActionSuccess extends RegionsState {
+/// An action failed while the page was loaded. Always followed by a
+/// [RegionsLoaded], so the page content stays visible.
+class RegionsActionError extends RegionsState {
   final String message;
-  RegionsActionSuccess(this.message);
+  RegionsActionError(this.message);
 }
 
 // Cubit
@@ -50,53 +52,54 @@ class RegionsCubit extends Cubit<RegionsState> {
     emit(RegionsLoading());
     try {
       // Load both in parallel
-      final results = await Future.wait([
+      final (regions, prices) = await (
         _repo.getAllRegions(),
-        _repo.getAllRegionsPrices(),
-      ]);
-
-      _regions = results[0] as List<RegionModel>;
-      _prices = results[1] as List<RegionPriceModel>;
-
-      emit(RegionsLoaded(regions: _regions, prices: _prices));
-    } catch (e) {
-      emit(RegionsError(e.toString()));
+        _repo.getRegionPrices(),
+      ).wait;
+      _regions = regions;
+      _prices = prices;
+      _emitLoaded();
+    } on ParallelWaitError catch (e) {
+      final (regionsError, pricesError) = e.errors as (AsyncError?, AsyncError?);
+      final error = (regionsError ?? pricesError)?.error;
+      if (!isClosed) emit(RegionsError(_message(error)));
     }
   }
-  
-  // Reload without showing full loading screen if desired, or just re-emit
-  Future<void> _refreshData() async {
-     try {
-       final prices = await _repo.getAllRegionsPrices();
-       _prices = prices;
-        emit(RegionsLoaded(regions: _regions, prices: _prices));
-     } catch(e) {
-       // Keep old state or show error?
-       // For simple UI, we can just emit error
-       emit(RegionsError(e.toString()));
-     }
-  }
 
-  Future<void> addPrice(int regionId, num price) async {
+  /// The actions return whether the change was saved.
+  Future<bool> addPrice(int regionId, num price) => _run(
+    () => _repo.addRegionPrices([
+      {'regionId': regionId, 'price': price},
+    ]),
+  );
+
+  Future<bool> updatePrice(RegionPriceModel item, num price) => _run(
+    () => _repo.updateRegionPrice(
+      id: item.id,
+      regionId: item.regionId,
+      price: price,
+    ),
+  );
+
+  Future<bool> deletePrice(int id) => _run(() => _repo.deleteRegionPrice(id));
+
+  Future<bool> _run(Future<void> Function() action) async {
+    var saved = false;
     try {
-      // Endpoint expects List
-      await _repo.addRegionPrices([
-        {"regionId": regionId, "price": price}
-      ]);
-      await _refreshData();
+      await action();
+      saved = true;
+      _prices = await _repo.getRegionPrices();
     } catch (e) {
-      emit(RegionsError(e.toString()));
-      // Revert to loaded state after error?
-      // emit(RegionsLoaded(regions: _regions, prices: _prices));
+      if (!isClosed) emit(RegionsActionError(_message(e)));
     }
+    _emitLoaded();
+    return saved;
   }
 
-  Future<void> updatePrice(int regionId, num price) async {
-    try {
-      await _repo.updateRegionPrice(regionId, price);
-      await _refreshData();
-    } catch (e) {
-      emit(RegionsError(e.toString()));
-    }
+  void _emitLoaded() {
+    if (!isClosed) emit(RegionsLoaded(regions: _regions, prices: _prices));
   }
+
+  String _message(Object? error) =>
+      error is Failure ? error.message : error.toString();
 }

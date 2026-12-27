@@ -57,11 +57,8 @@ class DoctorDetailsRemoteDataSourceImpl implements DoctorDetailsRemoteDataSource
     required int pageSize,
   }) async {
     try {
-      // Dynamic URL construction for: /api/Admin/{id}/transactions
-      final url = '/api/Admin/$doctorId/transactions';
-      
       final response = await DioHelper.getData(
-        url: url,
+        url: ApiEndpoints.doctorTransactions(doctorId),
         query: {
           'PageNumber': pageNumber,
           'PageSize': pageSize,

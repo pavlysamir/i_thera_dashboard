@@ -47,6 +47,23 @@ class NotificationModel extends Equatable {
     );
   }
 
+  NotificationModel copyWith({bool? isWatched}) {
+    return NotificationModel(
+      id: id,
+      value: value,
+      doctorId: doctorId,
+      patientId: patientId,
+      adminId: adminId,
+      forAdmin: forAdmin,
+      createdOn: createdOn,
+      walletRequestId: walletRequestId,
+      walletImageRequestPath: walletImageRequestPath,
+      type: type,
+      isWatched: isWatched ?? this.isWatched,
+      approvalStatus: approvalStatus,
+    );
+  }
+
   Map<String, dynamic> toJson() {
     return {
       'id': id,

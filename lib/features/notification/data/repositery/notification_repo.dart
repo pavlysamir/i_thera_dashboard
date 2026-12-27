@@ -27,5 +27,4 @@ abstract class NotificationsRepository {
   });
 
   Future<Either<Failure, Unit>> markAsWatched({required int notificationId});
-  Future<Either<Failure, int>> getUnseenCount();
 }
